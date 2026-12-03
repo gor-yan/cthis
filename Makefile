@@ -14,12 +14,15 @@ WEB_E2E  := $(COMPOSE) --profile e2e run --rm --no-deps -T -e CI web-e2e
 COMMIT        := $(shell git rev-parse --short HEAD)
 STAGE         := .deploy/build/$(COMMIT)
 RELEASE_IMAGE := cthis-versalo-api:release
-# Reverhost CLI, pinned, in a throwaway container that sees only .deploy/: its login token and npm
-# cache stay there, never in the host's home directory.
+# Reverhost CLI, pinned, in a throwaway container that sees only .deploy/: its login token stays in
+# .deploy/home, never in the host's home directory. The npm cache lives in the container's /tmp and
+# disappears with it (a cache on the bind mount failed npm's integrity checks). A TTY is allocated
+# only when there is one, so `login` stays interactive and scripted calls also work.
 EZHST_VERSION := 1.3.5
 NODE_IMAGE    := node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
-EZHST := docker run --rm -it -v "$(CURDIR)/.deploy:/deploy" -w /deploy/build/$(COMMIT) \
-	-e HOME=/deploy/home -e npm_config_cache=/deploy/npm-cache -e npm_config_update_notifier=false \
+TTY_FLAG      := $(shell [ -t 0 ] && echo -t)
+EZHST := docker run --rm -i $(TTY_FLAG) -v "$(CURDIR)/.deploy:/deploy" -w /deploy/build/$(COMMIT) \
+	-e HOME=/deploy/home -e npm_config_cache=/tmp/npm-cache -e npm_config_update_notifier=false \
 	$(NODE_IMAGE) npx --yes ezhst@$(EZHST_VERSION)
 
 .DEFAULT_GOAL := help
@@ -109,7 +112,7 @@ check: lint analyse typecheck test test-e2e audit ## Everything CI runs
 deploy-stage: ## Stage committed backend files (no tests, vendor or .env) into .deploy/build/<commit>
 	@git diff --quiet HEAD -- backend || { echo "backend/ has uncommitted changes; commit them first."; exit 1; }
 	@test ! -e $(STAGE) || { echo "$(STAGE) already exists; it was staged from this same commit."; exit 1; }
-	@mkdir -p $(STAGE) .deploy/home .deploy/npm-cache .deploy/secrets
+	@mkdir -p $(STAGE) .deploy/home .deploy/secrets
 	git archive --format=tar HEAD:backend -- . ':(exclude)tests' ':(exclude)phpunit.xml' ':(exclude)phpstan.neon' ':(exclude)pint.json' \
 		| tar -x -C $(STAGE)
 	@test ! -f .deploy/reverhost.json || cp .deploy/reverhost.json $(STAGE)/.reverhost.json
@@ -117,7 +120,7 @@ deploy-stage: ## Stage committed backend files (no tests, vendor or .env) into .
 
 ezhst: ## Reverhost CLI in a container, in the staged folder: make ezhst ARGS="deploy --json"
 	@test -d $(STAGE) || { echo "Run make deploy-stage first."; exit 1; }
-	@mkdir -p .deploy/home .deploy/npm-cache
+	@mkdir -p .deploy/home
 	$(EZHST) $(ARGS)
 	@test ! -f $(STAGE)/.reverhost.json || cp $(STAGE)/.reverhost.json .deploy/reverhost.json
 
