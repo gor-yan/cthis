@@ -58,7 +58,8 @@ refuses to run unless the database name ends in `_test`.
 |--------|------------------------------------------------|---------------------------------------------|
 | 200    | `{"status": "received"}`                       | Valid input, whether or not the email is new |
 | 422    | `{"message": string, "errors": {field: [string]}}` | Validation failed                       |
-| 429    | `{"message": string}` + `Retry-After`          | More than 5 requests per minute from one IP |
+| 429    | `{"message": "Too Many Requests"}` + `Retry-After` | More than 5 requests per minute from one IP |
+| 404 / 405 / 413 | `{"message": "Not Found"}` etc.       | Any other path, method, or a body over 16 KB |
 | 500    | `{"message": "Server Error"}`                  | Unexpected failure; details are only logged  |
 
 - Names are trimmed with inner whitespace collapsed (max 100); emails are trimmed and lower-cased
@@ -77,6 +78,28 @@ refuses to run unless the database name ends in `_test`.
 - Without JavaScript the form still posts natively to the API, which stores the signup and answers
   with the JSON body above; no conversion event is sent in that case.
 
+### HTTP surface
+
+`POST /api/signups` (plus its CORS preflight) is the only public route. Laravel's `/up` health route
+and the framework's default `storage/{path}` file-serving routes are disabled
+(`HttpHardeningTest::test_only_the_signup_route_is_registered`). nginx runs a trimmed site
+template (`backend/docker/nginx/http.conf.template`):
+
+- Only `public/index.php` executes; every other path is a Laravel route or a JSON 404. Dotfiles,
+  backups and config files are denied, and denials look like a 404.
+- Errors nginx produces itself (404, 405, 413, 5xx) return the same short JSON as Laravel's, with
+  no HTML error page naming the server.
+- The container health check is PHP-FPM's ping at `/healthcheck`, allowed only from 127.0.0.1/::1.
+- No `X-Powered-By`, `server_tokens off`, no cookies or sessions, and
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` on every response.
+- The base image's nginx `real_ip` setup is not used: it trusted every private-network peer and
+  took the client address from a client-supplied `CF-Connecting-IP` header, which let anyone
+  bypass the rate limit. Proxy trust is decided only by Laravel's `TRUSTED_PROXIES`.
+
+Outside our control: the `Server` header still says `nginx` (no version; removing it needs an
+nginx module the image doesn't ship), and Reverhost's own proxy answers as `openresty` with its
+own error pages, for example while the app is asleep.
+
 ### Retention
 
 Signups are kept for 24 hours (`config/signups.php`). `php artisan signups:purge` prunes older rows
@@ -84,9 +107,11 @@ with Laravel's `MassPrunable` and also deletes expired rate-limit entries from t
 which Laravel's database store otherwise only removes when the same key is read again.
 
 - Locally, the `scheduler` service runs it every 15 minutes.
-- In production it is run every 30 minutes by `.github/workflows/retention.yml`, because the free
-  Koyeb instance sleeps when idle and an in-app scheduler would not run. The workflow stays
-  disabled until it is configured (see Deployment).
+- In production it is run by `.github/workflows/retention.yml`, scheduled every 30 minutes,
+  directly against the database, so it does not depend on the API host (which sleeps when idle).
+  GitHub may delay scheduled runs, and disables them in repositories without activity for 60 days,
+  so deletion happens some time after the 24 hours, not at exactly 24 hours. The workflow does
+  nothing until it is configured (see Deployment), so configure it before the site goes public.
 
 ## Conversion event
 
@@ -99,11 +124,17 @@ window.dataLayer.push({event: "generate_lead", plan: "starter"})
 `dataLayer` is initialised in `<head>` with `window.dataLayer = window.dataLayer || []`, so entries
 pushed earlier (for example by a tag manager) are kept. No personal data is pushed.
 
-**Semantics: at most one event per page load.** A request in flight blocks further submits, and a
-confirmed signup replaces the form, so double clicks, repeated Enter presses and retries after a
-failure cannot produce a second event. Validation errors, 4xx/5xx responses, timeouts (15 s) and
-network failures never push an event, and neither does a 2xx response whose body is not exactly the
+**Semantics: at most one event per page load.** A submission blocks further submits until it ends,
+and a confirmed signup replaces the form, so double clicks, repeated Enter presses and retries cannot
+produce a second event. Validation errors, 4xx/5xx responses, timeouts and network failures never
+push an event, and neither does a 2xx response whose body is not exactly the
 `{"status": "received"}` contract.
+
+**Cold starts.** The API host sleeps after an hour idle and answers 503 while waking, without CORS
+headers, so the browser sees a network error. The form retries network errors and 502/503 within
+one 20-second budget (1 s, 2 s, then 4 s apart, or `Retry-After` when readable), and gives up early
+if the next wait would pass the deadline. 422, 429 and other errors are never retried. Retrying is
+safe because the API is idempotent per email.
 
 The event marks an acknowledged submission, not a newly created lead: a repeated email is
 deliberately indistinguishable from a new one.
@@ -121,17 +152,17 @@ Frontend build variables (both required; the build fails without them):
 | Variable         | Example                         | Used for                                  |
 |------------------|---------------------------------|-------------------------------------------|
 | `SITE_URL`       | `https://versalo.pages.dev`     | Canonical URL, `og:url`, `og:image`       |
-| `PUBLIC_API_URL` | `https://<app>.koyeb.app`       | Form endpoint and CSP `connect-src`       |
+| `PUBLIC_API_URL` | `https://versalo-9aef9d39.easyhost.fun` | Form endpoint, CSP `connect-src` and `form-action` |
 
 On Cloudflare Pages (`CF_PAGES` set) the build also refuses non-https or localhost URLs.
 
-API runtime variables (production image defaults in `backend/Dockerfile`):
+API runtime variables (full template: `reverhost.env.example`; the production image already sets
+`APP_ENV=production`, `APP_DEBUG=false`, `DB_SSLMODE=require`, port 3000 and sizing for 256 MB):
 
 | Variable                       | Notes                                                                    |
 |--------------------------------|--------------------------------------------------------------------------|
 | `APP_KEY`                      | `base64:` + 32 random bytes                                              |
-| `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Or `DB_URL`                           |
-| `DB_SSLMODE`                   | `require` for Neon                                                       |
+| `DB_URL`                       | Laravel's variable name (not `DATABASE_URL`). Neon direct endpoint, `?sslmode=require` |
 | `CORS_ALLOWED_ORIGINS`         | Comma-separated, e.g. the Pages URL                                      |
 | `TRUSTED_PROXIES`              | Unset by default, so forwarded headers are ignored. Set only after verifying the platform's proxy (see Deployment); accepts `*` (immediate caller only) or comma-separated addresses/CIDR ranges |
 | `SIGNUP_RATE_LIMIT_PER_MINUTE` | Default 5                                                                |
@@ -139,33 +170,58 @@ API runtime variables (production image defaults in `backend/Dockerfile`):
 No credentials are committed or baked into images. Local secrets are generated into the ignored
 `.env` by `make setup`.
 
-## Deployment (planned, not yet performed)
+## Deployment (prepared, not yet performed)
 
 | Part     | Target           | Settings                                                                                      |
 |----------|------------------|-----------------------------------------------------------------------------------------------|
 | Frontend | Cloudflare Pages | Root `frontend`, build `npm ci && npm run build`, output `dist`, `NODE_VERSION=24`, plus the build variables above. `public/_headers` sets caching and security headers |
-| API      | Koyeb (free)     | Dockerfile `backend/Dockerfile`, target `production`, port 8080, health check `/up`. Migrations run on start |
-| Database | Neon (free)      | PostgreSQL 17, `DB_SSLMODE=require`                                                           |
+| API      | Reverhost (free) | Docker app `versalo`, public URL `https://versalo-9aef9d39.easyhost.fun`. Builds the last Dockerfile stage (`production`), listening on 0.0.0.0:3000 |
+| Database | Neon (free)      | PostgreSQL 17, AWS us-east-2, TLS required                                                    |
 
-Retention job: set the repository secrets `APP_KEY` and `DATABASE_URL` (Neon connection string with
-`sslmode=require`) and the repository variable `RETENTION_ENABLED=true`.
+Reverhost has no Git integration: its CLI uploads a folder and builds it with a Dockerfile stored on
+the app. Everything runs through `make` in throwaway containers that see only the ignored `.deploy/`
+directory, so the CLI's login token, npm cache and production secrets never leave it:
+
+```bash
+make deploy-stage                      # committed backend files only -> .deploy/build/<commit>
+make ezhst ARGS="login"                # interactive; the token is stored under .deploy/home
+make ezhst ARGS="projects list"
+make ezhst ARGS="link --project <project-slug> --app versalo"
+make ezhst ARGS='build set --root-dir ""'
+make ezhst ARGS="build dockerfile set -f Dockerfile"
+make ezhst ARGS="env import /deploy/secrets/reverhost.env"   # from reverhost.env.example
+make prod-migrate                      # one-off, before deploying; reads .deploy/secrets/migrate.env
+make ezhst ARGS="deploy --json"
+make ezhst ARGS="deployments log"; make ezhst ARGS="logs --tail 200"
+```
+
+- The staged folder excludes tests, vendor, `.env` files and tooling config. The CLI itself skips
+  `.env*`, `.git` and its link file; it only talks to `api.reverhost.com`.
+- Migrations never run on container start. `make prod-migrate` runs `artisan migrate --force` once
+  from the production image against Neon's direct (non-pooled) endpoint. Destructive commands
+  (`migrate:fresh`, `db:wipe`) are refused in production by `DB::prohibitDestructiveCommands`.
+- Retention job: set the repository secrets `APP_KEY` and `DATABASE_URL` (Neon direct endpoint
+  with `sslmode=require`; the workflow passes it to Laravel as `DB_URL`) and the repository variable
+  `RETENTION_ENABLED=true`, then run it once manually.
 
 After deploying, before relying on it:
 
-1. `make smoke SITE=https://<site> API=https://<api>` checks HTTPS, canonical and Open Graph URLs,
-   the OG image, `/up`, CORS for the site origin, and a real signup with exactly one lead event.
-2. Client IP handling: with `TRUSTED_PROXIES` unset, every visitor may share the proxy's address and
-   therefore one 5-per-minute limit. Send signups from two different networks and compare
-   `x-ratelimit-remaining`. If they share a counter, find the addresses Koyeb connects from and set
-   `TRUSTED_PROXIES` to exactly those ranges, then repeat the check, including that a spoofed
-   `X-Forwarded-For` from a client does not change its counter.
-3. Measure the cold-start latency of the first signup after an hour idle (the smoke signup test
-   allows 20 s; the page itself times out after 15 s).
+1. `make smoke SITE=https://<site> API=https://versalo-9aef9d39.easyhost.fun` checks HTTPS, canonical
+   and Open Graph URLs, the OG image, that `/up`, `/healthcheck` and dotfiles are not public, CORS
+   for the site origin, and a real signup with exactly one lead event.
+2. Client IP handling: Reverhost does not document its proxy headers. The nginx access log
+   (`make ezhst ARGS="logs"`) shows the connecting address and `X-Forwarded-For` per request. With
+   `TRUSTED_PROXIES` unset, every visitor may share the proxy's address and therefore one
+   5-per-minute limit: send signups from two networks and compare `x-ratelimit-remaining`. Only if
+   they share a counter, set `TRUSTED_PROXIES` to the exact proxy addresses seen in the log, then
+   check that a client-supplied `X-Forwarded-For` does not change its counter.
+3. After an hour idle, submit the form and confirm it succeeds through the cold start.
 4. Run PageSpeed Insights (mobile) against the public URL.
 
-Known constraints of the free tiers: the Koyeb instance scales to zero after an hour without
-traffic, and Neon suspends compute after five idle minutes. Neither affects page delivery.
-GitHub disables scheduled workflows in repositories without activity for 60 days.
+Free-tier constraints: 256 MB RAM and 0.5 CPU (Reverhost's agent guide says 512 MB / 1 CPU; the
+image is sized for the smaller figure), sleep after an hour without traffic, 10 builds a day,
+builds stop after 20 minutes. Neon suspends compute after five idle minutes. Cloudflare Pages
+preview URLs are not in `CORS_ALLOWED_ORIGINS`, so signups work only on the production URL.
 
 ## Testing
 
@@ -173,16 +229,21 @@ GitHub disables scheduled workflows in repositories without activity for 60 days
   including types and boundaries, duplicates and retries, check and unique constraints, a second
   database session blocking on the unique index during a concurrent insert, rate limiting, forwarded
   header handling (unset, `*` and CIDR), CORS, a database failure that returns a generic 500 without
-  leaking data, the 24-hour retention and cache cleanup, and the test-database guard itself.
+  leaking data, the 24-hour retention and cache cleanup, the test-database guard itself, and the HTTP
+  surface: the single registered route, bare 404/405/413/429 bodies, and no cookies.
 - **Playwright, mocked API** (`frontend/tests/mocked`): required content and demo disclosure,
   metadata and OG image, field errors and focus, success without navigation, the exact event and its
   count, existing `dataLayer` entries, repeated submits, slow, timed-out, failing, rate-limited,
-  oversized and malformed-2xx responses, the exact keyboard tab order with visible focus, CSP
+  oversized and malformed-2xx responses, cold-start retries on a frozen clock (backoff, `Retry-After`,
+  the 20 s budget, exhausted retries, clicks during a wait), the exact keyboard tab order with visible focus, CSP
   violations, real Arabic and Japanese fonts in the test browser, and horizontal overflow at 320,
   390, 768, 1280 and 1680 px in every demo language.
 - **Playwright, integration** (`frontend/tests/integration`): real signups through the production
   API image and CORS, with stored rows checked in PostgreSQL, including concurrent identical
-  submissions, the no-JavaScript form post, and the 16 KB body limit.
+  submissions, the no-JavaScript form post, and the 16 KB body limit. `hardening.spec.ts` requests
+  the production image through nginx like a public client: sensitive paths and diagnostics are 404,
+  methods, security headers, no version or framework disclosure, and spoofed forwarding headers
+  cannot reset the rate limit.
 - **Lighthouse CI** asserts mobile performance ≥ 0.90, accessibility and SEO = 1, best practices
   ≥ 0.95 and CLS ≤ 0.05 locally. External PageSpeed Insights must be checked against the deployed URL.
 
