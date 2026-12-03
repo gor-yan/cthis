@@ -1,0 +1,24 @@
+import { defineConfig, devices } from '@playwright/test';
+
+const PORT = 4321;
+
+export default defineConfig({
+  forbidOnly: Boolean(process.env['CI']),
+  retries: 0,
+  reporter: [['list'], ['html', { open: 'never' }]],
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    trace: 'retain-on-failure',
+  },
+  webServer: {
+    // Each test run is a throwaway container; a lock left by an interrupted run must not block it.
+    command: `npm run preview -- --host 0.0.0.0 --port ${PORT} --ignore-lock`,
+    url: `http://localhost:${PORT}`,
+    reuseExistingServer: false,
+    timeout: 30_000,
+  },
+  projects: [
+    { name: 'mocked', testDir: './tests/mocked', use: { ...devices['Desktop Chrome'] } },
+    { name: 'integration', testDir: './tests/integration', use: { ...devices['Desktop Chrome'] } },
+  ],
+});
