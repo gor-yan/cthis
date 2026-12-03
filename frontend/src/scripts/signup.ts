@@ -1,15 +1,9 @@
+import { REQUEST_BUDGET_MS, isRetryable, nextRetryDelay, parseRetryAfter } from './retry';
+
 type Field = 'name' | 'email';
 type FieldErrors = Partial<Record<Field, string>>;
 
 const FIELDS: readonly Field[] = ['name', 'email'];
-
-// The API host sleeps when idle and answers 503 while it wakes, often without CORS headers, which a
-// browser reports as a network error. The API is idempotent per email, so those failures are retried
-// within one overall budget; the budget is not reset per attempt.
-const REQUEST_BUDGET_MS = 20_000;
-const RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
-const MIN_RETRY_DELAY_MS = 500;
-const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([502, 503]);
 
 // Mirrors the API rules closely enough for instant feedback; the API remains the authority.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@.]+$/;
@@ -50,19 +44,6 @@ function validate(name: string, email: string): FieldErrors {
 
 function isReceived(body: unknown): boolean {
   return typeof body === 'object' && body !== null && 'status' in body && body.status === 'received';
-}
-
-function retryAfterMs(response: Response | null): number | null {
-  const header = response?.headers.get('Retry-After');
-  if (!header) {
-    return null;
-  }
-  const seconds = Number(header);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return seconds * 1_000;
-  }
-  const date = Date.parse(header);
-  return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -215,7 +196,7 @@ export function initSignupForm(form: HTMLFormElement, success: HTMLElement): voi
           return;
         }
 
-        if (response && !RETRYABLE_STATUSES.has(response.status)) {
+        if (response && !isRetryable(response.status)) {
           // Any other 2xx (a misconfigured endpoint, a proxy page) must not count as a signup.
           if (response.ok && isReceived(body)) {
             state = 'done';
@@ -235,9 +216,9 @@ export function initSignupForm(form: HTMLFormElement, success: HTMLElement): voi
           return;
         }
 
-        const fallback = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)] ?? MIN_RETRY_DELAY_MS;
-        const delay = Math.max(retryAfterMs(response) ?? fallback, MIN_RETRY_DELAY_MS);
-        if (Date.now() + delay >= deadline) {
+        const now = Date.now();
+        const delay = nextRetryDelay(attempt, parseRetryAfter(response?.headers.get('Retry-After') ?? null, now), now, deadline);
+        if (delay === null) {
           fail(response ? MESSAGES.unavailable : MESSAGES.network);
           return;
         }

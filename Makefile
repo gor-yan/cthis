@@ -79,7 +79,7 @@ test-backend: ## PHPUnit against PostgreSQL (versalo_test)
 	$(API) composer test
 
 test-frontend: ## Production build plus mocked-API Playwright suite
-	$(WEB_TEST) sh -c 'npm run build && npm test'
+	$(WEB_TEST) sh -c 'npm run build && npm run test:unit && npm test'
 
 test-e2e: ## Browser suite against the production API image and PostgreSQL (versalo_e2e)
 	$(COMPOSE) --profile e2e up -d --build --wait db api-e2e

@@ -218,68 +218,30 @@ const unavailable = (retryAfter?: string) => (route: Route) =>
 const networkError = (route: Route) => route.abort('connectionreset');
 const received = (route: Route) => json(route, 200, { status: 'received' });
 
+// Retry timing (backoff, Retry-After, the 20 s budget) is unit-tested in tests/unit/retry.test.ts.
+// These tests cover the browser behaviour on the real clock; each recovery waits one 1 s backoff.
 test.describe('cold start retries', () => {
-  test('503s while the API wakes are retried with backoff until it answers, then one event fires', async ({ page }) => {
-    await freezeClock(page);
-    const requests = await trackRequests(page);
-    await respondInSequence(page, [unavailable(), unavailable(), received]);
+  for (const [label, firstAttempt] of [
+    ['a 503 while the API wakes', unavailable()],
+    ['a network error (a 503 page without CORS headers)', networkError],
+  ] as const) {
+    test(`${label} is retried automatically and then succeeds with one event`, async ({ page }) => {
+      const requests = await trackRequests(page);
+      await respondInSequence(page, [firstAttempt, received]);
 
-    await fillSignup(page, 'Ada', 'ada@example.com');
-    await submit(page).click();
-    await expect.poll(() => requests.length).toBe(1);
-    await expect(page.getByRole('status')).toHaveText('The service is starting up. Still trying…');
-    await expect(submit(page)).toHaveAttribute('aria-disabled', 'true');
+      await fillSignup(page, 'Ada', 'ada@example.com');
+      await submit(page).click();
 
-    await page.clock.runFor(999);
-    expect(requests).toHaveLength(1);
-    await page.clock.runFor(1);
-    await expect.poll(() => requests.length).toBe(2);
+      await expect(page.getByRole('status')).toHaveText('The service is starting up. Still trying…');
+      await expect(submit(page)).toHaveAttribute('aria-disabled', 'true');
+      await expect(success(page)).toBeVisible();
+      expect(requests).toHaveLength(2);
+      expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
+      await expect(page.getByRole('alert')).toBeHidden();
+    });
+  }
 
-    await page.clock.runFor(1_999);
-    expect(requests).toHaveLength(2);
-    await expect(submit(page)).toHaveAttribute('aria-disabled', 'true');
-    await page.clock.runFor(1);
-
-    await expect(success(page)).toBeVisible();
-    expect(requests).toHaveLength(3);
-    expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
-    await expect(page.getByRole('alert')).toBeHidden();
-  });
-
-  test('a network error (a 503 page without CORS headers) is retried the same way', async ({ page }) => {
-    await freezeClock(page);
-    const requests = await trackRequests(page);
-    await respondInSequence(page, [networkError, received]);
-
-    await fillSignup(page, 'Ada', 'ada@example.com');
-    await submit(page).click();
-    await expect.poll(() => requests.length).toBe(1);
-    await page.clock.runFor(1_000);
-
-    await expect(success(page)).toBeVisible();
-    expect(requests).toHaveLength(2);
-    expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
-  });
-
-  test('Retry-After is respected instead of the default backoff', async ({ page }) => {
-    await freezeClock(page);
-    const requests = await trackRequests(page);
-    await respondInSequence(page, [unavailable('3'), received]);
-
-    await fillSignup(page, 'Ada', 'ada@example.com');
-    await submit(page).click();
-    await expect.poll(() => requests.length).toBe(1);
-
-    await page.clock.runFor(2_999);
-    expect(requests).toHaveLength(1);
-    await page.clock.runFor(1);
-
-    await expect(success(page)).toBeVisible();
-    expect(requests).toHaveLength(2);
-  });
-
-  test('a Retry-After beyond the 20 s budget gives up at once instead of waiting', async ({ page }) => {
-    await freezeClock(page);
+  test('a Retry-After beyond the 20 s budget gives up at once, with no event', async ({ page }) => {
     const requests = await trackRequests(page);
     await respondInSequence(page, [unavailable('60')]);
 
@@ -287,57 +249,22 @@ test.describe('cold start retries', () => {
     await submit(page).click();
 
     await expect(page.getByRole('alert')).toHaveText('Versalo is temporarily unavailable. Please try again in a moment.');
+    await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
     expect(requests).toHaveLength(1);
     expect(await leadEvents(page)).toHaveLength(0);
   });
 
-  for (const [label, handler, message] of [
-    ['503s', unavailable(), 'Versalo is temporarily unavailable. Please try again in a moment.'],
-    ['network errors', networkError, 'We couldn’t reach Versalo. Check your connection and try again.'],
-  ] as const) {
-    test(`retries stop within the 20 s budget when ${label} persist, with no event`, async ({ page }) => {
-      await freezeClock(page);
-      const requests = await trackRequests(page);
-      await respondInSequence(page, [handler]);
-
-      await fillSignup(page, 'Ada', 'ada@example.com');
-      await submit(page).click();
-
-      // Attempts at 0, 1, 3, 7, 11, 15 and 19 s; the next 4 s wait would pass the deadline.
-      for (const [advance, expected] of [[0, 1], [1_000, 2], [2_000, 3], [4_000, 4], [4_000, 5], [4_000, 6], [4_000, 7]] as const) {
-        await page.clock.runFor(advance);
-        await expect.poll(() => requests.length).toBe(expected);
-      }
-
-      await expect(page.getByRole('alert')).toHaveText(message);
-      await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
-      await page.clock.runFor(30_000);
-      expect(requests).toHaveLength(7);
-      expect(await leadEvents(page)).toHaveLength(0);
-
-      await page.unrouteAll();
-      await page.route(API, received);
-      await submit(page).click();
-      await expect(success(page)).toBeVisible();
-      expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
-    });
-  }
-
   test('clicks and Enter presses during a backoff wait do not start a second submission', async ({ page }) => {
-    await freezeClock(page);
     const requests = await trackRequests(page);
     await respondInSequence(page, [unavailable(), received]);
 
     await fillSignup(page, 'Ada', 'ada@example.com');
     await submit(page).click();
-    await expect.poll(() => requests.length).toBe(1);
+    await expect(page.getByRole('status')).toHaveText('The service is starting up. Still trying…');
 
     await submit(page).click({ force: true });
     await emailInput(page).press('Enter');
-    await page.clock.runFor(500);
-    expect(requests).toHaveLength(1);
 
-    await page.clock.runFor(500);
     await expect(success(page)).toBeVisible();
     expect(requests).toHaveLength(2);
     expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
