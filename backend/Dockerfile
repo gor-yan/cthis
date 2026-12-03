@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
-ARG PHP_IMAGE=serversideup/php:8.5-fpm-nginx-alpine
+# Pinned by tag and multi-arch index digest (amd64 + arm64) for reproducible builds.
+ARG PHP_IMAGE=serversideup/php:8.5.13-fpm-nginx-alpine3.24-v5.2.2@sha256:5d1114b8da10f997258bc656cc0b8d454548904c3997ad124f5ab3be11959212
 
 FROM ${PHP_IMAGE} AS base
 # The API accepts two short strings; reject anything larger at the edge.

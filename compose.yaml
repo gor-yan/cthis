@@ -13,7 +13,7 @@ x-api-env: &api-env
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     environment:
       POSTGRES_DB: ${DB_DATABASE:-versalo}
       POSTGRES_USER: ${DB_USERNAME:-versalo}
@@ -53,6 +53,34 @@ services:
       resources:
         limits: { cpus: "1", memory: 512M }
 
+  # Runs the same schedule production triggers externally (see .github/workflows/retention.yml),
+  # so the 24-hour signup retention also applies to local data.
+  scheduler:
+    build:
+      context: ./backend
+      target: dev
+      args:
+        USER_ID: ${HOST_UID:-82}
+        GROUP_ID: ${HOST_GID:-82}
+    command: ["php", "artisan", "schedule:work"]
+    environment:
+      <<: *api-env
+      APP_ENV: local
+      DB_DATABASE: ${DB_DATABASE:-versalo}
+    volumes:
+      - ./backend:/var/www/html
+    healthcheck:
+      test: ["CMD", "healthcheck-schedule"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      db: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
   web:
     build:
       context: ./frontend
@@ -66,9 +94,28 @@ services:
       - ./frontend:/app
     ports:
       - "127.0.0.1:${WEB_PORT:-14321}:4321"
+    # `make up` waits for this, so it returns only once the dev server answers.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4321/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
     deploy:
       resources:
         limits: { cpus: "2", memory: 2G }
+
+  # Browser integration runner: the web image plus read access to the end-to-end database,
+  # kept out of the everyday `web` container.
+  web-e2e:
+    profiles: [e2e]
+    extends: { service: web }
+    ports: !reset []
+    healthcheck: !reset {}
+    environment:
+      SITE_URL: http://localhost:4321
+      PUBLIC_API_URL: http://api-e2e:8080
+      E2E_DATABASE_URL: postgresql://${DB_USERNAME:-versalo}:${DB_PASSWORD}@db:5432/versalo_e2e
 
   # The production image, run against its own database for the browser integration suite.
   api-e2e:

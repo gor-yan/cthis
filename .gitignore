@@ -41,5 +41,8 @@ frontend/.cache/
 *.log
 npm-debug.log*
 
-# Local verification output
+# Local verification output and hand-off reports; never part of the published repository
 reports/
+IMPLEMENTATION_REPORT.md
+*AUDIT*.md
+*-report.md

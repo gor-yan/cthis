@@ -4,11 +4,11 @@ WEB     := $(COMPOSE) run --rm --no-deps -T web
 
 # Placeholder origins for builds that never leave the machine; tests mock or replace the API.
 WEB_TEST := $(COMPOSE) run --rm --no-deps -T -e SITE_URL=https://versalo.example -e PUBLIC_API_URL=https://api.versalo.example web
-WEB_E2E  := $(COMPOSE) run --rm --no-deps -T -e SITE_URL=http://localhost:4321 -e PUBLIC_API_URL=http://api-e2e:8080 web
+WEB_E2E  := $(COMPOSE) --profile e2e run --rm --no-deps -T web-e2e
 
 .DEFAULT_GOAL := help
 .PHONY: help setup up down logs migrate fmt lint analyse typecheck test test-backend test-frontend \
-        test-e2e audit build lighthouse screenshots check clean
+        test-e2e audit build lighthouse screenshots smoke purge check clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -27,8 +27,8 @@ setup: .env ## Build images, install dependencies, migrate the database
 	$(COMPOSE) up -d --wait db api
 	$(API) php artisan migrate --force
 
-up: .env ## Start the API, database and Astro dev server
-	$(COMPOSE) up -d --wait db api web
+up: .env ## Start the API, scheduler, database and Astro dev server; returns once all are healthy
+	$(COMPOSE) up -d --wait db api scheduler web
 	@. ./.env; echo "Site: http://localhost:$${WEB_PORT}  API: http://localhost:$${API_PORT}"
 
 down: ## Stop this project's containers
@@ -39,6 +39,9 @@ logs: ## Follow container logs
 
 migrate: ## Run database migrations
 	$(API) php artisan migrate --force
+
+purge: ## Delete signups older than 24 hours and expired cache entries now
+	$(API) php artisan signups:purge
 
 fmt: ## Format backend code
 	$(API) vendor/bin/pint
@@ -77,7 +80,11 @@ lighthouse: ## Local mobile Lighthouse against the production build
 	$(WEB_TEST) sh -c 'npm run build && npm run lighthouse'
 
 screenshots: ## Desktop and 390px screenshots of the production build (frontend/test-results/screenshots)
-	$(WEB_TEST) sh -c 'npm run build && (npm run preview -- --port 4321 --ignore-lock >/dev/null &) && sleep 2 && node scripts/screenshots.mjs'
+	$(WEB_TEST) sh -c 'npm run build && mkdir -p test-results/screenshots && node scripts/screenshots.mjs'
+
+smoke: ## Post-deployment checks: make smoke SITE=https://<site> API=https://<api>
+	@test -n "$(SITE)" -a -n "$(API)" || { echo "Usage: make smoke SITE=https://<site> API=https://<api>"; exit 2; }
+	$(COMPOSE) run --rm --no-deps -T -e SMOKE_SITE_URL=$(SITE) -e SMOKE_API_URL=$(API) web npm run test:smoke
 
 check: lint analyse typecheck test test-e2e audit ## Everything CI runs
 
