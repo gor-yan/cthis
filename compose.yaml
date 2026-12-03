@@ -114,10 +114,11 @@ services:
     healthcheck: !reset {}
     environment:
       SITE_URL: http://localhost:4321
-      PUBLIC_API_URL: http://api-e2e:8080
+      PUBLIC_API_URL: http://api-e2e:3000
       E2E_DATABASE_URL: postgresql://${DB_USERNAME:-versalo}:${DB_PASSWORD}@db:5432/versalo_e2e
 
-  # The production image, run against its own database for the browser integration suite.
+  # The production image exactly as deployed (port 3000, no migrations on start), against its own
+  # database for the browser integration suite. `make test-e2e` migrates it explicitly.
   api-e2e:
     profiles: [e2e]
     build:

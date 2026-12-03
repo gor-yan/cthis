@@ -1,0 +1,63 @@
+# Replaces serversideup's default site: the API needs one PHP entry point and an internal health check.
+#
+# It deliberately omits the base image's `include /etc/nginx/trusted-proxy/${TRUSTED_PROXY}.conf`.
+# Its default ("cloudflare") trusts every private-network peer and rewrites the client address from a
+# CF-Connecting-IP header that any client can send, which defeated the per-IP rate limit. Proxy trust
+# is decided in Laravel instead (TRUSTED_PROXIES, off by default).
+listen ${NGINX_HTTP_PORT} default_server;
+listen [::]:${NGINX_HTTP_PORT} default_server;
+
+root $NGINX_WEBROOT;
+server_name _;
+charset utf-8;
+absolute_redirect off;
+autoindex off;
+
+add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'" always;
+
+# Errors nginx produces itself get the same short JSON body as Laravel's, not an HTML page naming the
+# server. Laravel's responses pass through untouched because fastcgi_intercept_errors stays off.
+# 403 becomes 404 so denied paths are indistinguishable from missing ones.
+error_page 403 404 =404 @not_found;
+error_page 405 @method_not_allowed;
+error_page 413 @content_too_large;
+error_page 500 502 503 504 @server_error;
+
+location @not_found { default_type application/json; return 404 '{"message":"Not Found"}'; }
+location @method_not_allowed { default_type application/json; return 405 '{"message":"Method Not Allowed"}'; }
+location @content_too_large { default_type application/json; return 413 '{"message":"Content Too Large"}'; }
+location @server_error { default_type application/json; return 500 '{"message":"Server Error"}'; }
+
+# Container health check (PHP-FPM ping). Only reachable from inside the container.
+location = /healthcheck {
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    access_log off;
+    fastcgi_read_timeout 5s;
+    include        fastcgi_params;
+    fastcgi_param  SCRIPT_NAME     /healthcheck;
+    fastcgi_param  SCRIPT_FILENAME /healthcheck;
+    fastcgi_pass   127.0.0.1:9000;
+}
+
+# public/ holds only index.php; every other path is a Laravel route or a JSON 404.
+location / {
+    try_files $uri /index.php$is_args$args;
+}
+
+location = /index.php {
+    include        fastcgi_params;
+    fastcgi_param  SCRIPT_FILENAME $document_root/index.php;
+    fastcgi_param  HTTP_PROXY "";
+    fastcgi_buffers $NGINX_FASTCGI_BUFFERS;
+    fastcgi_buffer_size $NGINX_FASTCGI_BUFFER_SIZE;
+    fastcgi_read_timeout $PHP_MAX_EXECUTION_TIME;
+    fastcgi_pass   127.0.0.1:9000;
+}
+
+location ~ \.php(?:/|$) {
+    return 404;
+}
+
+include /etc/nginx/server-opts.d/*.conf;

@@ -149,9 +149,4 @@ final class SignupApiTest extends TestCase
     {
         $this->getJson('/api/signups')->assertMethodNotAllowed()->assertJsonStructure(['message']);
     }
-
-    public function test_health_endpoint_responds(): void
-    {
-        $this->get('/up')->assertOk();
-    }
 }

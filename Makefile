@@ -6,9 +6,23 @@ WEB     := $(COMPOSE) run --rm --no-deps -T web
 WEB_TEST := $(COMPOSE) run --rm --no-deps -T -e SITE_URL=https://versalo.example -e PUBLIC_API_URL=https://api.versalo.example web
 WEB_E2E  := $(COMPOSE) --profile e2e run --rm --no-deps -T web-e2e
 
+# Deployment. Each commit is staged into its own folder from committed files only, so nothing is ever
+# overwritten or deleted; old folders under .deploy/build can be removed by hand.
+COMMIT        := $(shell git rev-parse --short HEAD)
+STAGE         := .deploy/build/$(COMMIT)
+RELEASE_IMAGE := cthis-versalo-api:release
+# Reverhost CLI, pinned, in a throwaway container that sees only .deploy/: its login token and npm
+# cache stay there, never in the host's home directory.
+EZHST_VERSION := 1.3.5
+NODE_IMAGE    := node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+EZHST := docker run --rm -it -v "$(CURDIR)/.deploy:/deploy" -w /deploy/build/$(COMMIT) \
+	-e HOME=/deploy/home -e npm_config_cache=/deploy/npm-cache -e npm_config_update_notifier=false \
+	$(NODE_IMAGE) npx --yes ezhst@$(EZHST_VERSION)
+
 .DEFAULT_GOAL := help
 .PHONY: help setup up down logs migrate fmt lint analyse typecheck test test-backend test-frontend \
-        test-e2e audit build lighthouse screenshots smoke purge check clean
+        test-e2e audit build lighthouse screenshots smoke purge check clean \
+        deploy-stage ezhst release-image prod-migrate
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -66,6 +80,7 @@ test-frontend: ## Production build plus mocked-API Playwright suite
 
 test-e2e: ## Browser suite against the production API image and PostgreSQL (versalo_e2e)
 	$(COMPOSE) --profile e2e up -d --build --wait db api-e2e
+	$(COMPOSE) --profile e2e exec -T api-e2e php artisan migrate --force --no-interaction
 	$(WEB_E2E) sh -c 'npm run build && npm run test:integration'
 
 audit: ## Composer and npm security advisories
@@ -87,6 +102,28 @@ smoke: ## Post-deployment checks: make smoke SITE=https://<site> API=https://<ap
 	$(COMPOSE) run --rm --no-deps -T -e SMOKE_SITE_URL=$(SITE) -e SMOKE_API_URL=$(API) web npm run test:smoke
 
 check: lint analyse typecheck test test-e2e audit ## Everything CI runs
+
+deploy-stage: ## Stage committed backend files (no tests, vendor or .env) into .deploy/build/<commit>
+	@git diff --quiet HEAD -- backend || { echo "backend/ has uncommitted changes; commit them first."; exit 1; }
+	@test ! -e $(STAGE) || { echo "$(STAGE) already exists; it was staged from this same commit."; exit 1; }
+	@mkdir -p $(STAGE) .deploy/home .deploy/npm-cache .deploy/secrets
+	git archive --format=tar HEAD:backend -- . ':(exclude)tests' ':(exclude)phpunit.xml' ':(exclude)phpstan.neon' ':(exclude)pint.json' \
+		| tar -x -C $(STAGE)
+	@test ! -f .deploy/reverhost.json || cp .deploy/reverhost.json $(STAGE)/.reverhost.json
+	@echo "Staged $(COMMIT):"; cd $(STAGE) && find . -type f | sort
+
+ezhst: ## Reverhost CLI in a container, in the staged folder: make ezhst ARGS="deploy --json"
+	@test -d $(STAGE) || { echo "Run make deploy-stage first."; exit 1; }
+	@mkdir -p .deploy/home .deploy/npm-cache
+	$(EZHST) $(ARGS)
+	@test ! -f $(STAGE)/.reverhost.json || cp $(STAGE)/.reverhost.json .deploy/reverhost.json
+
+release-image: ## Build the production API image for one-off production commands
+	docker build --target production --tag $(RELEASE_IMAGE) backend
+
+prod-migrate: release-image ## Migrate production; reads .deploy/secrets/migrate.env (APP_KEY, DB_URL = Neon direct endpoint)
+	@test -f .deploy/secrets/migrate.env || { echo "Missing .deploy/secrets/migrate.env (see README)."; exit 1; }
+	docker run --rm --entrypoint php --env-file .deploy/secrets/migrate.env $(RELEASE_IMAGE) artisan migrate --force --no-interaction
 
 clean: ## Remove this project's containers and volumes (deletes local data)
 	$(COMPOSE) --profile e2e down --volumes --remove-orphans

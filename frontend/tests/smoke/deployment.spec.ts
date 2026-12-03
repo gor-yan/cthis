@@ -25,8 +25,18 @@ test('the page is served over HTTPS with production metadata', async ({ page, re
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
 });
 
-test('the API is healthy and allows the site origin only', async ({ request }) => {
-  expect((await request.get(`${API_URL}/up`)).status()).toBe(200);
+test('the API answers over HTTPS without public diagnostics, and allows the site origin only', async ({ request }) => {
+  expect(API_URL).toMatch(/^https:\/\//);
+  // There is no public health endpoint; the signup route's 405 contract proves the app is serving.
+  const probe = await request.get(`${API_URL}/api/signups`);
+  expect(probe.status()).toBe(405);
+  expect(await probe.json()).toEqual({ message: 'Method Not Allowed' });
+  expect(probe.headers()['x-powered-by']).toBeUndefined();
+  for (const path of ['/up', '/healthcheck', '/.env', '/composer.json']) {
+    const response = await request.get(`${API_URL}${path}`);
+    expect(response.status(), path).toBe(404);
+    expect(await response.json(), path).toEqual({ message: 'Not Found' });
+  }
 
   const preflight = (origin: string) =>
     request.fetch(`${API_URL}/api/signups`, {
@@ -43,8 +53,8 @@ test('a visitor can sign up on the live site and exactly one lead event is pushe
   await fillSignup(page, 'Smoke Test', `smoke-${randomUUID()}@example.com`);
   await page.getByRole('button', { name: 'Start with Starter' }).click();
 
-  // Generous timeout: the first request after idle includes the API's cold start, which this measures.
-  await expect(page.getByRole('heading', { name: 'Thanks, your Starter signup went through.' })).toBeVisible({ timeout: 20_000 });
+  // The first request after idle includes the API's cold start; the form retries for up to 20 s.
+  await expect(page.getByRole('heading', { name: 'Thanks, your Starter signup went through.' })).toBeVisible({ timeout: 25_000 });
   expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
   await assertNoViolations();
 });

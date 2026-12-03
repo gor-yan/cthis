@@ -1,3 +1,6 @@
+# Deployment staging, Reverhost CLI login token, npm cache and production secrets
+.deploy/
+
 # Environment and credentials
 .env
 .env.*

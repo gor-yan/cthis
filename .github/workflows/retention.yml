@@ -1,11 +1,11 @@
 name: Retention
 
-# Enforces the 24-hour signup retention promised on the landing page. The free Koyeb instance
-# sleeps when idle, so an in-app scheduler cannot guarantee deletion; this job runs the same
-# `signups:purge` command, in the production image, directly against the database.
+# Enforces the 24-hour signup retention promised on the landing page. The API host sleeps when
+# idle, so an in-app scheduler cannot guarantee deletion; this job runs the same `signups:purge`
+# command, in the production image, directly against the database, independent of the host.
 #
-# Enabled only once the repository variable RETENTION_ENABLED is "true" and the secrets
-# APP_KEY and DATABASE_URL (Neon, with sslmode=require) are configured.
+# Enabled only once the repository variable RETENTION_ENABLED is "true" and the secrets APP_KEY and
+# DATABASE_URL (Neon direct endpoint with sslmode=require, passed to Laravel as DB_URL) are set.
 
 on:
   schedule:
