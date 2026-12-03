@@ -1,10 +1,13 @@
 COMPOSE := docker compose
 API     := $(COMPOSE) exec -T api
+# For tasks that need neither the database nor a running server, so they work from a cold start (CI).
+API_RUN := $(COMPOSE) run --rm --no-deps -T api
 WEB     := $(COMPOSE) run --rm --no-deps -T web
 
 # Placeholder origins for builds that never leave the machine; tests mock or replace the API.
-WEB_TEST := $(COMPOSE) run --rm --no-deps -T -e SITE_URL=https://versalo.example -e PUBLIC_API_URL=https://api.versalo.example web
-WEB_E2E  := $(COMPOSE) --profile e2e run --rm --no-deps -T web-e2e
+# CI is forwarded (only when set) so Playwright enables forbidOnly and GitHub annotations in Actions.
+WEB_TEST := $(COMPOSE) run --rm --no-deps -T -e CI -e SITE_URL=https://versalo.example -e PUBLIC_API_URL=https://api.versalo.example web
+WEB_E2E  := $(COMPOSE) --profile e2e run --rm --no-deps -T -e CI web-e2e
 
 # Deployment. Each commit is staged into its own folder from committed files only, so nothing is ever
 # overwritten or deleted; old folders under .deploy/build can be removed by hand.
@@ -58,13 +61,13 @@ purge: ## Delete signups older than 24 hours and expired cache entries now
 	$(API) php artisan signups:purge
 
 fmt: ## Format backend code
-	$(API) vendor/bin/pint
+	$(API_RUN) vendor/bin/pint
 
 lint: ## Check backend formatting
-	$(API) composer lint
+	$(API_RUN) composer lint
 
 analyse: ## PHPStan level 8
-	$(API) composer analyse
+	$(API_RUN) composer analyse
 
 typecheck: ## Astro and TypeScript checks
 	$(WEB_TEST) npm run check
@@ -84,7 +87,7 @@ test-e2e: ## Browser suite against the production API image and PostgreSQL (vers
 	$(WEB_E2E) sh -c 'npm run build && npm run test:integration'
 
 audit: ## Composer and npm security advisories
-	$(API) composer audit
+	$(API_RUN) composer audit
 	$(WEB) npm audit
 
 build: ## Production frontend build and production API image

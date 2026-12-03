@@ -7,7 +7,8 @@ const smokeSiteUrl = process.env['SMOKE_SITE_URL'];
 export default defineConfig({
   forbidOnly: Boolean(process.env['CI']),
   retries: 0,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  // In GitHub Actions, failures also become check annotations next to the code.
+  reporter: process.env['CI'] ? [['github'], ['list'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: smokeSiteUrl ?? `http://localhost:${PORT}`,
     trace: 'retain-on-failure',

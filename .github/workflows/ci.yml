@@ -34,7 +34,7 @@ jobs:
       - name: PHPUnit (PostgreSQL)
         run: make test-backend
       - name: Composer audit
-        run: docker compose exec -T api composer audit
+        run: docker compose run --rm --no-deps -T api composer audit
 
   frontend:
     runs-on: ubuntu-24.04
