@@ -168,6 +168,23 @@ a {
   }
 }
 
+/* Demo disclosure */
+
+.demo-banner {
+  padding: 0.5rem var(--gutter);
+  background: var(--ink);
+  color: var(--paper);
+  font: 500 0.8125rem/1.4 var(--font-mono);
+  text-align: center;
+}
+
+.demo-notice {
+  padding: 0.875rem 1rem;
+  border: 1px dashed #8d8676;
+  color: var(--paper);
+  font-size: 0.9375rem;
+}
+
 /* Masthead */
 
 .masthead {
@@ -592,11 +609,6 @@ a {
 
 .form-status {
   color: #cfc8b8;
-}
-
-.form-fineprint {
-  color: #a9a291;
-  font-size: 0.875rem;
 }
 
 .signup-success {

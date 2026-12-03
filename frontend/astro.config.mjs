@@ -24,6 +24,8 @@ const api = requiredUrl('PUBLIC_API_URL');
 export default defineConfig({
   site: site.origin,
   trailingSlash: 'ignore',
+  // No Markdown code blocks on this site; Shiki's inline styles would also conflict with the CSP.
+  markdown: { syntaxHighlight: false },
   build: {
     format: 'directory',
     // A single small stylesheet; inlining it removes a render-blocking request.

@@ -39,6 +39,10 @@ function validate(name: string, email: string): FieldErrors {
   return errors;
 }
 
+function isReceived(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && 'status' in body && body.status === 'received';
+}
+
 function serverFieldErrors(body: unknown): FieldErrors {
   const errors: FieldErrors = {};
   if (typeof body !== 'object' || body === null || !('errors' in body)) {
@@ -149,15 +153,22 @@ export function initSignupForm(form: HTMLFormElement, success: HTMLElement): voi
     state = 'submitting';
     setBusy(true);
 
+    // A plain timer rather than AbortSignal.timeout(): browser clock emulation cannot advance
+    // the latter, which would leave the timeout path untestable.
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     try {
       const response = await fetch(form.action, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, email }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: controller.signal,
       });
+      const body: unknown = await response.json().catch(() => null);
 
-      if (response.ok) {
+      // Any other 2xx (a misconfigured endpoint, a proxy page) must not count as a signup.
+      if (response.ok && isReceived(body)) {
         state = 'done';
         form.hidden = true;
         success.hidden = false;
@@ -167,7 +178,6 @@ export function initSignupForm(form: HTMLFormElement, success: HTMLElement): voi
       }
 
       if (response.status === 422) {
-        const body: unknown = await response.json().catch(() => null);
         if (!showErrors(serverFieldErrors(body))) {
           fail(MESSAGES.server);
         }
@@ -176,9 +186,10 @@ export function initSignupForm(form: HTMLFormElement, success: HTMLElement): voi
       } else {
         fail(MESSAGES.server);
       }
-    } catch (error) {
-      fail(error instanceof DOMException && error.name === 'TimeoutError' ? MESSAGES.timeout : MESSAGES.network);
+    } catch {
+      fail(controller.signal.aborted ? MESSAGES.timeout : MESSAGES.network);
     } finally {
+      window.clearTimeout(timer);
       if (state === 'submitting') {
         state = 'idle';
         setBusy(false);

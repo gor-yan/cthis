@@ -4,7 +4,12 @@ import { PUBLIC_API_URL } from 'astro:env/client';
 const endpoint = new URL('/api/signups', PUBLIC_API_URL).href;
 ---
 
-<form class="signup-form" action={endpoint} method="post" data-signup-form aria-describedby="signup-fineprint">
+<form class="signup-form" action={endpoint} method="post" data-signup-form aria-describedby="signup-demo-notice">
+  <p class="demo-notice" id="signup-demo-notice">
+    <strong>This is a demo.</strong> Submitting creates no account, charges nothing and sends no email. Your name
+    and email are stored only to demonstrate the signup API and are deleted automatically after 24 hours.
+  </p>
+
   <div class="field">
     <label for="signup-name">Your name</label>
     <input
@@ -40,13 +45,12 @@ const endpoint = new URL('/api/signups', PUBLIC_API_URL).href;
 
   <button class="button" type="submit" data-submit>Start with Starter</button>
   <p class="form-status" role="status" data-form-status></p>
-  <p class="form-fineprint" id="signup-fineprint">Starter is $19/month. We only use your email to set up your account.</p>
 </form>
 
 <div class="signup-success" tabindex="-1" data-signup-success hidden>
-  <p class="eyebrow">Signup received</p>
-  <h3>You’re on the list for Starter.</h3>
-  <p>We’ll email you the next steps for connecting your Shopify store.</p>
+  <p class="eyebrow">Demo signup received</p>
+  <h3>Thanks, your Starter signup went through.</h3>
+  <p>No account was created and no email will be sent. Your details are deleted automatically after 24 hours.</p>
 </div>
 
 <script>

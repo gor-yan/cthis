@@ -29,6 +29,17 @@ test('shows the Starter plan at $19/month', async ({ page }) => {
   await expect(plan.locator('[data-plan-price]')).toHaveText('$19/month');
 });
 
+test('discloses that this is a demo, at the top of the page and beside the form', async ({ page }) => {
+  await expect(page.locator('.demo-banner')).toContainText('Versalo is a fictional product');
+  await expect(page.locator('.demo-banner')).toBeInViewport();
+
+  const form = page.locator('[data-signup-form]');
+  await expect(form).toHaveAccessibleDescription(/This is a demo\./);
+  for (const promise of ['creates no account', 'charges nothing', 'sends no email', 'deleted automatically after 24 hours']) {
+    await expect(page.locator('#signup-demo-notice')).toContainText(promise);
+  }
+});
+
 test('signup form has labelled name and email fields', async ({ page }) => {
   const form = page.locator('[data-signup-form]');
   await expect(form.getByLabel('Your name')).toHaveAttribute('type', 'text');

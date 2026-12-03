@@ -23,7 +23,7 @@ function trackNavigations(page: Page): () => number {
 const nameInput = (page: Page) => page.getByLabel('Your name');
 const emailInput = (page: Page) => page.getByLabel('Email');
 const submit = (page: Page) => page.getByRole('button', { name: /Start with Starter|Submitting/ });
-const success = (page: Page) => page.getByRole('heading', { name: 'You’re on the list for Starter.' });
+const success = (page: Page) => page.getByRole('heading', { name: 'Thanks, your Starter signup went through.' });
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/#signup');
@@ -224,6 +224,66 @@ test.describe('failures', () => {
       expect(await leadEvents(page)).toHaveLength(0);
     });
   }
+
+  test('a request that never answers times out, fires no event, and can be retried', async ({ page }) => {
+    await page.clock.install();
+    await page.reload();
+    // Freeze time so only runFor() advances it; otherwise real seconds also count toward the timeout.
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const requests = await trackRequests(page);
+    await page.route(API, () => gate().wait, { times: 1 });
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
+    await submit(page).click();
+    await expect(submit(page)).toHaveText('Submitting…');
+
+    await page.clock.runFor(14_999);
+    await expect(submit(page)).toHaveText('Submitting…');
+    await page.clock.runFor(1);
+
+    await expect(page.getByRole('alert')).toHaveText('The request took too long. Please try again.');
+    await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
+    expect(await leadEvents(page)).toHaveLength(0);
+
+    await page.route(API, (route) => json(route, 200, { status: 'received' }));
+    await submit(page).click();
+
+    await expect(success(page)).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
+  });
+
+  for (const [label, body, contentType] of [
+    ['an empty JSON object', '{}', 'application/json'],
+    ['a different status value', '{"status":"ok"}', 'application/json'],
+    ['an HTML page', '<!doctype html><title>Welcome</title>', 'text/html'],
+  ] as const) {
+    test(`HTTP 200 with ${label} is not treated as a signup`, async ({ page }) => {
+      await page.route(API, (route) =>
+        route.fulfill({ status: 200, contentType, body, headers: { 'Access-Control-Allow-Origin': '*' } }),
+      );
+
+      await fillSignup(page, 'Ada', 'ada@example.com');
+      await submit(page).click();
+
+      await expect(page.getByRole('alert')).toHaveText('Something went wrong on our side. Please try again.');
+      await expect(page.locator('[data-signup-form]')).toBeVisible();
+      await expect(success(page)).toBeHidden();
+      expect(await leadEvents(page)).toHaveLength(0);
+    });
+  }
+
+  test('an oversized-request rejection (413 HTML from nginx) shows a generic error', async ({ page }) => {
+    await page.route(API, (route) =>
+      route.fulfill({ status: 413, contentType: 'text/html', body: '<html><body>413 Request Entity Too Large</body></html>', headers: { 'Access-Control-Allow-Origin': '*' } }),
+    );
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
+    await submit(page).click();
+
+    await expect(page.getByRole('alert')).toHaveText('Something went wrong on our side. Please try again.');
+    expect(await leadEvents(page)).toHaveLength(0);
+  });
 
   test('malformed 422 body falls back to a generic error', async ({ page }) => {
     await page.route(API, (route) => route.fulfill({ status: 422, body: 'not json', headers: { 'Access-Control-Allow-Origin': '*' } }));
