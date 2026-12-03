@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<style>
+  @font-face {
+    font-family: 'Instrument Serif';
+    src: url('../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2') format('woff2');
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    width: 1200px; height: 630px; overflow: hidden;
+    background: #f4f0e6; color: #16140f;
+    font-family: system-ui, sans-serif;
+    display: grid; grid-template-columns: 1fr 300px;
+  }
+  .main { padding: 64px 0 56px 72px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 14px; font: 40px/1 'Instrument Serif', serif; }
+  h1 { margin-top: auto; font: 400 112px/0.94 'Instrument Serif', serif; letter-spacing: -0.015em; max-width: 760px; }
+  .meta { margin-top: 36px; display: flex; gap: 28px; font: 500 22px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.06em; text-transform: uppercase; color: #4a463d; }
+  .meta b { color: #c23b12; font-weight: 500; }
+  aside { border-left: 2px solid #16140f; background: #e9e3d5; padding: 64px 40px; display: flex; flex-direction: column; }
+  aside p { font: 500 16px/1 ui-monospace, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; color: #4a463d; margin-bottom: 18px; }
+  aside li { list-style: none; padding: 13px 0; border-top: 1px solid #cdc5b2; font-size: 26px; }
+  ul { padding: 0; }
+  .bar { position: absolute; left: 0; bottom: 0; width: 900px; height: 12px; background: #c23b12; }
+</style>
+<body>
+  <div class="main">
+    <div class="brand">
+      <svg width="44" height="44" viewBox="0 0 32 32"><rect width="32" height="32" fill="#16140f"/><path d="M8 9h4.2L16 20.5 19.8 9H24l-6 15h-4z" fill="#f4f0e6"/><rect x="8" y="26" width="16" height="2" fill="#c23b12"/></svg>
+      Versalo
+    </div>
+    <h1>Sell in 30 languages by Friday</h1>
+    <div class="meta"><span>Shopify store translation</span><b>Starter $19/month</b></div>
+  </div>
+  <aside>
+    <p>Your store in</p>
+    <ul>
+      <li lang="de">Deutsch</li>
+      <li lang="fr">Français</li>
+      <li lang="es">Español</li>
+      <li lang="ja">日本語</li>
+      <li lang="pt">Português</li>
+      <li>+25 more</li>
+    </ul>
+  </aside>
+  <div class="bar"></div>
+</body>
+</html>

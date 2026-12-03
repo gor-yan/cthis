@@ -1,0 +1,60 @@
+---
+import { PUBLIC_API_URL } from 'astro:env/client';
+
+const endpoint = new URL('/api/signups', PUBLIC_API_URL).href;
+---
+
+<form class="signup-form" action={endpoint} method="post" data-signup-form aria-describedby="signup-fineprint">
+  <div class="field">
+    <label for="signup-name">Your name</label>
+    <input
+      id="signup-name"
+      name="name"
+      type="text"
+      autocomplete="name"
+      maxlength="100"
+      required
+      aria-describedby="signup-name-error"
+    />
+    <p class="field-error" id="signup-name-error" data-error-for="name" hidden></p>
+  </div>
+
+  <div class="field">
+    <label for="signup-email">Email</label>
+    <input
+      id="signup-email"
+      name="email"
+      type="email"
+      inputmode="email"
+      autocomplete="email"
+      autocapitalize="off"
+      spellcheck="false"
+      maxlength="254"
+      required
+      aria-describedby="signup-email-error"
+    />
+    <p class="field-error" id="signup-email-error" data-error-for="email" hidden></p>
+  </div>
+
+  <p class="form-alert" role="alert" data-form-alert></p>
+
+  <button class="button" type="submit" data-submit>Start with Starter</button>
+  <p class="form-status" role="status" data-form-status></p>
+  <p class="form-fineprint" id="signup-fineprint">Starter is $19/month. We only use your email to set up your account.</p>
+</form>
+
+<div class="signup-success" tabindex="-1" data-signup-success hidden>
+  <p class="eyebrow">Signup received</p>
+  <h3>You’re on the list for Starter.</h3>
+  <p>We’ll email you the next steps for connecting your Shopify store.</p>
+</div>
+
+<script>
+  import { initSignupForm } from '../scripts/signup';
+
+  const form = document.querySelector<HTMLFormElement>('[data-signup-form]');
+  const success = document.querySelector<HTMLElement>('[data-signup-success]');
+  if (form && success) {
+    initSignupForm(form, success);
+  }
+</script>

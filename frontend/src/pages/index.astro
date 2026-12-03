@@ -1,0 +1,177 @@
+---
+import Base from '../layouts/Base.astro';
+import SignupForm from '../components/SignupForm.astro';
+import StorefrontDemo from '../components/StorefrontDemo.astro';
+
+const title = 'Versalo — Translate your Shopify store into 30 languages';
+const description =
+  'Versalo translates your Shopify store into 30 languages in one click. Review what matters, keep your brand voice, and sell in new markets by Friday. Starter is $19/month.';
+
+const benefits = [
+  {
+    title: 'Your whole catalog in one pass',
+    body: 'Products, variants, collections, pages, menus and metafields are translated together. New products are picked up as you publish them, so a launch abroad never waits on a spreadsheet.',
+  },
+  {
+    title: 'Your voice, kept on purpose',
+    body: 'Set a glossary once: brand names stay untouched and product terms stay consistent. Open any line in the side-by-side editor to rewrite it. Your edits are never overwritten.',
+  },
+  {
+    title: 'Found in every market',
+    body: 'Each language gets its own URL, translated titles and meta descriptions, and correct hreflang tags, so search engines send German shoppers to your German store.',
+  },
+];
+
+const week = [
+  { day: 'Monday', title: 'Install and choose languages', body: 'Add Versalo to your store and pick from 30 languages. No theme code to edit.' },
+  { day: 'Tuesday', title: 'Translate in one click', body: 'Your catalog, pages and navigation are translated at once and kept as drafts.' },
+  { day: 'Wed – Thu', title: 'Review what matters', body: 'Check your best sellers, size guides and shipping notes. Fix any line in place.' },
+  { day: 'Friday', title: 'Go live', body: 'Publish each language to its own URL. Shoppers see your store in their language.' },
+];
+
+const included = [
+  'All 30 languages',
+  'Products, collections, pages and menus',
+  'Glossary and side-by-side editor',
+  'Language URLs with hreflang and translated SEO tags',
+  'Cancel anytime from your Shopify admin',
+];
+---
+
+<Base title={title} description={description}>
+  <header class="masthead wrap">
+    <a class="wordmark" href="/" aria-label="Versalo home">
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" fill="#16140f"></rect>
+        <path d="M8 9h4.2L16 20.5 19.8 9H24l-6 15h-4z" fill="#f4f0e6"></path>
+        <rect x="8" y="26" width="16" height="2" fill="#c23b12"></rect>
+      </svg>
+      Versalo
+    </a>
+    <nav aria-label="Primary">
+      <a class="nav-secondary" href="#how-it-works">How it works</a>
+      <a class="nav-secondary" href="#pricing">Pricing</a>
+      <a class="button" href="#signup">Get started</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div>
+        <p class="eyebrow">Translation for Shopify stores</p>
+        <h1 id="hero-title">Sell in 30 languages by Friday</h1>
+        <p class="lede">
+          Versalo translates your entire Shopify store in one click, then lets you review the lines that matter before
+          anything goes live. Open new markets this week, not next quarter.
+        </p>
+        <div class="hero__actions">
+          <a class="button" href="#signup">Start for $19/month</a>
+          <a href="#how-it-works">See how the week goes</a>
+        </div>
+      </div>
+      <StorefrontDemo />
+    </section>
+
+    <div class="wrap">
+      <dl class="facts">
+        <div>
+          <dt>Languages</dt>
+          <dd>30</dd>
+        </div>
+        <div>
+          <dt>To translate</dt>
+          <dd>1 click</dd>
+        </div>
+        <div>
+          <dt>Starter</dt>
+          <dd>$19/mo</dd>
+        </div>
+      </dl>
+    </div>
+
+    <section class="section wrap" aria-labelledby="benefits-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Why Versalo</p>
+          <h2 id="benefits-title">Everything a new market needs. Nothing new to manage.</h2>
+        </div>
+        <p>Versalo covers the whole storefront, keeps it in sync as your catalog changes, and leaves you in control of the words.</p>
+      </div>
+      <ol class="benefits">
+        {
+          benefits.map((benefit, index) => (
+            <li class="benefit" data-benefit>
+              <article>
+                <span class="benefit__index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                <h3>{benefit.title}</h3>
+                <p>{benefit.body}</p>
+              </article>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section class="section week" id="how-it-works" aria-labelledby="week-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">How it works</p>
+            <h2 id="week-title">Monday install. Friday sales.</h2>
+          </div>
+          <p>A typical week for a store with a few hundred products. You decide how much to review before anything is published.</p>
+        </div>
+        <ol class="schedule">
+          {
+            week.map((step) => (
+              <li>
+                <span class="schedule__day">{step.day}</span>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </section>
+
+    <section class="section wrap pricing" id="pricing" aria-labelledby="pricing-title">
+      <div class="pricing__intro">
+        <p class="eyebrow">Pricing</p>
+        <h2 id="pricing-title">One plan to start. Every language included.</h2>
+        <p>Starter covers one Shopify store with everything you need to sell internationally. Billing runs through Shopify, so there is no separate invoice to track.</p>
+      </div>
+      <article class="plan" aria-labelledby="plan-name" data-plan="starter">
+        <div class="plan__head">
+          <h3 class="plan__name" id="plan-name">Starter</h3>
+          <span class="eyebrow">Billed monthly</span>
+        </div>
+        <p class="plan__price" data-plan-price>
+          <span class="plan__amount">$19</span><span class="plan__period">/month</span>
+        </p>
+        <ul>
+          {included.map((item) => <li>{item}</li>)}
+        </ul>
+        <a class="button" href="#signup">Choose Starter</a>
+      </article>
+    </section>
+
+    <section class="section signup" id="signup" aria-labelledby="signup-title">
+      <div class="wrap signup__grid">
+        <div class="signup__intro">
+          <p class="eyebrow">Get started</p>
+          <h2 id="signup-title">Get your store ready for Friday.</h2>
+          <p>Two fields, then we’ll send everything you need to connect your store and pick your first languages.</p>
+        </div>
+        <div>
+          <SignupForm />
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer wrap">
+    <p>© 2026 Versalo</p>
+    <p>Versalo is a fictional product built for an engineering assessment. It is not affiliated with or endorsed by Shopify Inc.</p>
+  </footer>
+</Base>

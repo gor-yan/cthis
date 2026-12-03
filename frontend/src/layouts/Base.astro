@@ -1,0 +1,55 @@
+---
+import fontUrl from '@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2?url';
+import { cspHash } from '../lib/csp';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+const ogImage = new URL('/og.png', Astro.site).href;
+const fontFace = `@font-face{font-family:"Instrument Serif";src:url("${fontUrl}") format("woff2");font-weight:400;font-style:normal;font-display:swap}`;
+const dataLayerInit = 'window.dataLayer = window.dataLayer || [];';
+
+Astro.csp?.insertStyleHash(cspHash(fontFace));
+Astro.csp?.insertScriptHash(cspHash(dataLayerInit));
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Versalo" />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Versalo: Sell in 30 languages by Friday. Shopify store translation, Starter $19/month." />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <meta name="theme-color" content="#f4f0e6" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" href={fontUrl} as="font" type="font/woff2" crossorigin />
+    <style is:inline set:html={fontFace}></style>
+
+    <!-- Must run before any tag manager or page script so existing entries are kept, never replaced. -->
+    <script is:inline set:html={dataLayerInit}></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <slot />
+  </body>
+</html>

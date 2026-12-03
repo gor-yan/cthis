@@ -1,0 +1,27 @@
+{
+  "name": "versalo-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "check": "astro check",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "playwright test --project=mocked",
+    "test:integration": "playwright test --project=integration",
+    "lighthouse": "CHROME_PATH=\"$(node -p \"require('playwright-core').chromium.executablePath()\")\" lhci autorun"
+  },
+  "dependencies": {
+    "@fontsource/instrument-serif": "^5.3.0",
+    "astro": "^7.4.14"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@lhci/cli": "^0.16.1",
+    "@playwright/test": "1.65.2",
+    "typescript": "~6.0.3"
+  }
+}
