@@ -1,0 +1,97 @@
+name: cthis-versalo
+
+x-api-env: &api-env
+  APP_KEY: ${APP_KEY:?APP_KEY is not set; run make setup}
+  LOG_CHANNEL: stderr
+  CACHE_STORE: database
+  DB_CONNECTION: pgsql
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_USERNAME: ${DB_USERNAME:-versalo}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set; run make setup}
+  DB_SSLMODE: disable
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-versalo}
+      POSTGRES_USER: ${DB_USERNAME:-versalo}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set; run make setup}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512M }
+
+  api:
+    build:
+      context: ./backend
+      target: dev
+      args:
+        USER_ID: ${HOST_UID:-82}
+        GROUP_ID: ${HOST_GID:-82}
+    environment:
+      <<: *api-env
+      APP_ENV: local
+      APP_DEBUG: "true"
+      DB_DATABASE: ${DB_DATABASE:-versalo}
+      CORS_ALLOWED_ORIGINS: http://localhost:${WEB_PORT:-14321}
+    volumes:
+      - ./backend:/var/www/html
+    ports:
+      - "127.0.0.1:${API_PORT:-18080}:8080"
+    depends_on:
+      db: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512M }
+
+  web:
+    build:
+      context: ./frontend
+    user: ${HOST_UID:-1000}:${HOST_GID:-1000}
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "4321"]
+    environment:
+      HOME: /tmp
+      SITE_URL: http://localhost:${WEB_PORT:-14321}
+      PUBLIC_API_URL: http://localhost:${API_PORT:-18080}
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "127.0.0.1:${WEB_PORT:-14321}:4321"
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 2G }
+
+  # The production image, run against its own database for the browser integration suite.
+  api-e2e:
+    profiles: [e2e]
+    build:
+      context: ./backend
+      target: production
+    environment:
+      <<: *api-env
+      DB_DATABASE: versalo_e2e
+      # The suite serves the built site from inside the web container.
+      CORS_ALLOWED_ORIGINS: http://localhost:4321
+      # Every browser test shares one client IP.
+      SIGNUP_RATE_LIMIT_PER_MINUTE: "120"
+    depends_on:
+      db: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512M }
+
+networks:
+  default:
+    name: cthis-versalo-net
+
+volumes:
+  pgdata:
