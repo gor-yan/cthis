@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import { LEAD_EVENT, fillSignup, gate, json, leadEvents } from '../support';
 
 const API = '**/api/signups';
@@ -187,32 +187,171 @@ test.describe('duplicate protection', () => {
   });
 });
 
-test.describe('failures', () => {
-  test('network failure shows an alert, fires no event, and a retry succeeds once', async ({ page }) => {
+/** Freezes the page clock so only runFor() advances time; real seconds never count toward timers. */
+async function freezeClock(page: Page): Promise<void> {
+  await page.clock.install();
+  await page.reload();
+  await page.clock.pauseAt(Date.now() + 60_000);
+}
+
+/** Answers successive signup requests with the given handlers; the last one repeats. */
+async function respondInSequence(page: Page, handlers: ((route: Route) => Promise<void>)[]): Promise<void> {
+  let call = 0;
+  await page.route(API, (route) => {
+    const handler = handlers[Math.min(call, handlers.length - 1)];
+    call += 1;
+    return handler ? handler(route) : route.abort();
+  });
+}
+
+const unavailable = (retryAfter?: string) => (route: Route) =>
+  route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: '{"message":"Service Unavailable"}',
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Retry-After',
+      ...(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }),
+    },
+  });
+const networkError = (route: Route) => route.abort('connectionreset');
+const received = (route: Route) => json(route, 200, { status: 'received' });
+
+test.describe('cold start retries', () => {
+  test('503s while the API wakes are retried with backoff until it answers, then one event fires', async ({ page }) => {
+    await freezeClock(page);
     const requests = await trackRequests(page);
-    await page.route(API, (route) => route.abort('internetdisconnected'), { times: 1 });
+    await respondInSequence(page, [unavailable(), unavailable(), received]);
 
     await fillSignup(page, 'Ada', 'ada@example.com');
     await submit(page).click();
+    await expect.poll(() => requests.length).toBe(1);
+    await expect(page.getByRole('status')).toHaveText('The service is starting up. Still trying…');
+    await expect(submit(page)).toHaveAttribute('aria-disabled', 'true');
 
-    await expect(page.getByRole('alert')).toHaveText('We couldn’t reach Versalo. Check your connection and try again.');
-    await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
-    expect(await leadEvents(page)).toHaveLength(0);
+    await page.clock.runFor(999);
+    expect(requests).toHaveLength(1);
+    await page.clock.runFor(1);
+    await expect.poll(() => requests.length).toBe(2);
 
-    await page.route(API, (route) => json(route, 200, { status: 'received' }));
+    await page.clock.runFor(1_999);
+    expect(requests).toHaveLength(2);
+    await expect(submit(page)).toHaveAttribute('aria-disabled', 'true');
+    await page.clock.runFor(1);
+
+    await expect(success(page)).toBeVisible();
+    expect(requests).toHaveLength(3);
+    expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
+    await expect(page.getByRole('alert')).toBeHidden();
+  });
+
+  test('a network error (a 503 page without CORS headers) is retried the same way', async ({ page }) => {
+    await freezeClock(page);
+    const requests = await trackRequests(page);
+    await respondInSequence(page, [networkError, received]);
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
     await submit(page).click();
+    await expect.poll(() => requests.length).toBe(1);
+    await page.clock.runFor(1_000);
 
     await expect(success(page)).toBeVisible();
     expect(requests).toHaveLength(2);
     expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
   });
 
+  test('Retry-After is respected instead of the default backoff', async ({ page }) => {
+    await freezeClock(page);
+    const requests = await trackRequests(page);
+    await respondInSequence(page, [unavailable('3'), received]);
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
+    await submit(page).click();
+    await expect.poll(() => requests.length).toBe(1);
+
+    await page.clock.runFor(2_999);
+    expect(requests).toHaveLength(1);
+    await page.clock.runFor(1);
+
+    await expect(success(page)).toBeVisible();
+    expect(requests).toHaveLength(2);
+  });
+
+  test('a Retry-After beyond the 20 s budget gives up at once instead of waiting', async ({ page }) => {
+    await freezeClock(page);
+    const requests = await trackRequests(page);
+    await respondInSequence(page, [unavailable('60')]);
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
+    await submit(page).click();
+
+    await expect(page.getByRole('alert')).toHaveText('Versalo is temporarily unavailable. Please try again in a moment.');
+    expect(requests).toHaveLength(1);
+    expect(await leadEvents(page)).toHaveLength(0);
+  });
+
+  for (const [label, handler, message] of [
+    ['503s', unavailable(), 'Versalo is temporarily unavailable. Please try again in a moment.'],
+    ['network errors', networkError, 'We couldn’t reach Versalo. Check your connection and try again.'],
+  ] as const) {
+    test(`retries stop within the 20 s budget when ${label} persist, with no event`, async ({ page }) => {
+      await freezeClock(page);
+      const requests = await trackRequests(page);
+      await respondInSequence(page, [handler]);
+
+      await fillSignup(page, 'Ada', 'ada@example.com');
+      await submit(page).click();
+
+      // Attempts at 0, 1, 3, 7, 11, 15 and 19 s; the next 4 s wait would pass the deadline.
+      for (const [advance, expected] of [[0, 1], [1_000, 2], [2_000, 3], [4_000, 4], [4_000, 5], [4_000, 6], [4_000, 7]] as const) {
+        await page.clock.runFor(advance);
+        await expect.poll(() => requests.length).toBe(expected);
+      }
+
+      await expect(page.getByRole('alert')).toHaveText(message);
+      await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
+      await page.clock.runFor(30_000);
+      expect(requests).toHaveLength(7);
+      expect(await leadEvents(page)).toHaveLength(0);
+
+      await page.unrouteAll();
+      await page.route(API, received);
+      await submit(page).click();
+      await expect(success(page)).toBeVisible();
+      expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
+    });
+  }
+
+  test('clicks and Enter presses during a backoff wait do not start a second submission', async ({ page }) => {
+    await freezeClock(page);
+    const requests = await trackRequests(page);
+    await respondInSequence(page, [unavailable(), received]);
+
+    await fillSignup(page, 'Ada', 'ada@example.com');
+    await submit(page).click();
+    await expect.poll(() => requests.length).toBe(1);
+
+    await submit(page).click({ force: true });
+    await emailInput(page).press('Enter');
+    await page.clock.runFor(500);
+    expect(requests).toHaveLength(1);
+
+    await page.clock.runFor(500);
+    await expect(success(page)).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(await leadEvents(page)).toEqual([LEAD_EVENT]);
+  });
+});
+
+test.describe('failures', () => {
   for (const [status, message] of [
+    [400, 'Something went wrong on our side. Please try again.'],
     [500, 'Something went wrong on our side. Please try again.'],
-    [503, 'Something went wrong on our side. Please try again.'],
     [429, 'Too many attempts. Please wait a minute, then try again.'],
   ] as const) {
-    test(`HTTP ${status} shows an error and fires no event`, async ({ page }) => {
+    test(`HTTP ${status} is not retried, shows an error and fires no event`, async ({ page }) => {
+      const requests = await trackRequests(page);
       await page.route(API, (route) => json(route, status, { message: 'Error' }));
 
       await fillSignup(page, 'Ada', 'ada@example.com');
@@ -221,15 +360,13 @@ test.describe('failures', () => {
       await expect(page.getByRole('alert')).toHaveText(message);
       await expect(page.locator('[data-signup-form]')).toBeVisible();
       await expect(page.locator('[data-signup-form]')).toHaveAttribute('aria-busy', 'false');
+      expect(requests).toHaveLength(1);
       expect(await leadEvents(page)).toHaveLength(0);
     });
   }
 
-  test('a request that never answers times out, fires no event, and can be retried', async ({ page }) => {
-    await page.clock.install();
-    await page.reload();
-    // Freeze time so only runFor() advances it; otherwise real seconds also count toward the timeout.
-    await page.clock.pauseAt(Date.now() + 60_000);
+  test('a request that never answers times out at the 20 s budget, fires no event, and can be retried', async ({ page }) => {
+    await freezeClock(page);
     const requests = await trackRequests(page);
     await page.route(API, () => gate().wait, { times: 1 });
 
@@ -237,15 +374,16 @@ test.describe('failures', () => {
     await submit(page).click();
     await expect(submit(page)).toHaveText('Submitting…');
 
-    await page.clock.runFor(14_999);
+    await page.clock.runFor(19_999);
     await expect(submit(page)).toHaveText('Submitting…');
     await page.clock.runFor(1);
 
     await expect(page.getByRole('alert')).toHaveText('The request took too long. Please try again.');
     await expect(submit(page)).toHaveAttribute('aria-disabled', 'false');
+    expect(requests).toHaveLength(1);
     expect(await leadEvents(page)).toHaveLength(0);
 
-    await page.route(API, (route) => json(route, 200, { status: 'received' }));
+    await page.route(API, received);
     await submit(page).click();
 
     await expect(success(page)).toBeVisible();
