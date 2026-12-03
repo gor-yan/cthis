@@ -1,0 +1,40 @@
+name: Retention
+
+# Enforces the 24-hour signup retention promised on the landing page. The free Koyeb instance
+# sleeps when idle, so an in-app scheduler cannot guarantee deletion; this job runs the same
+# `signups:purge` command, in the production image, directly against the database.
+#
+# Enabled only once the repository variable RETENTION_ENABLED is "true" and the secrets
+# APP_KEY and DATABASE_URL (Neon, with sslmode=require) are configured.
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retention
+  cancel-in-progress: false
+
+jobs:
+  purge:
+    if: ${{ vars.RETENTION_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the production image
+        run: docker build --target production --tag versalo-api:retention backend
+      - name: Purge expired signups and cache entries
+        env:
+          APP_KEY: ${{ secrets.APP_KEY }}
+          DB_URL: ${{ secrets.DATABASE_URL }}
+        run: >
+          docker run --rm --entrypoint php
+          -e APP_KEY -e DB_URL -e DB_SSLMODE=require
+          versalo-api:retention artisan signups:purge

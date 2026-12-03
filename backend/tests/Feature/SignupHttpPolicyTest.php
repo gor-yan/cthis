@@ -57,6 +57,23 @@ final class SignupHttpPolicyTest extends TestCase
         $this->signupFrom('10.0.0.1', 100, forwardedFor: '192.0.2.8')->assertOk();
     }
 
+    public function test_proxies_can_be_trusted_by_network_range(): void
+    {
+        config(['trustedproxy.proxies' => '10.0.0.0/8']);
+
+        for ($i = 0; $i < self::LIMIT; $i++) {
+            $this->signupFrom('10.20.30.40', $i, forwardedFor: '192.0.2.7')->assertOk();
+        }
+        $this->signupFrom('10.20.30.41', 99, forwardedFor: '192.0.2.7')->assertTooManyRequests();
+        $this->signupFrom('10.20.30.40', 100, forwardedFor: '192.0.2.8')->assertOk();
+
+        // A caller outside the trusted range cannot pick its own identity.
+        for ($i = 0; $i < self::LIMIT; $i++) {
+            $this->signupFrom('203.0.113.50', 200 + $i, forwardedFor: "198.51.100.{$i}")->assertOk();
+        }
+        $this->signupFrom('203.0.113.50', 299, forwardedFor: '198.51.100.250')->assertTooManyRequests();
+    }
+
     public function test_cors_preflight_allows_only_configured_origins(): void
     {
         $this->preflight('https://versalo.test')
