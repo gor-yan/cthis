@@ -1,7 +1,9 @@
 # Versalo
 
 A landing page for Versalo, a fictional SaaS that translates Shopify stores into 30 languages, with a
-small Laravel API that records signups.
+small Laravel API that records signups. Built for an engineering assessment: the page says so in a
+banner and beside the form, submissions create no account and send no email, and they are deleted
+automatically after 24 hours.
 
 ```
 Browser ──► Astro static site (CDN) ──POST /api/signups──► Laravel API (nginx + PHP-FPM) ──► PostgreSQL
@@ -23,7 +25,7 @@ Requires Docker (with Compose v2) and `make`. No PHP, Composer or Node.js is nee
 
 ```bash
 make setup   # creates .env with generated secrets, builds images, installs dependencies, migrates
-make up      # site: http://localhost:14321   API: http://localhost:18080
+make up      # returns once healthy; site: http://localhost:14321   API: http://localhost:18080
 make down
 ```
 
@@ -41,7 +43,9 @@ volumes and the network belong to the Compose project `cthis-versalo`; `make cle
 | `make typecheck`     | `astro check`                                                              |
 | `make lighthouse`    | Five mobile Lighthouse runs against the production build, with assertions |
 | `make build`         | Production frontend build and production API image                         |
-| `make screenshots`   | Desktop and 390 px screenshots into `frontend/test-results/screenshots`    |
+| `make screenshots`   | Desktop and 390 px screenshots (plus Arabic and Japanese demo) into `frontend/test-results/screenshots` |
+| `make purge`         | Run the retention job now (the local `scheduler` service runs it every 15 minutes) |
+| `make smoke SITE=… API=…` | Post-deployment checks against the public URLs                       |
 
 Development, test and end-to-end data live in three separate databases. The PHPUnit base test case
 refuses to run unless the database name ends in `_test`.
@@ -70,6 +74,19 @@ refuses to run unless the database name ends in `_test`.
   bound name and email.
 - CORS allows `POST` from `CORS_ALLOWED_ORIGINS` only. CORS limits which pages can read responses;
   abuse protection is the rate limiter.
+- Without JavaScript the form still posts natively to the API, which stores the signup and answers
+  with the JSON body above; no conversion event is sent in that case.
+
+### Retention
+
+Signups are kept for 24 hours (`config/signups.php`). `php artisan signups:purge` prunes older rows
+with Laravel's `MassPrunable` and also deletes expired rate-limit entries from the `cache` table,
+which Laravel's database store otherwise only removes when the same key is read again.
+
+- Locally, the `scheduler` service runs it every 15 minutes.
+- In production it is run every 30 minutes by `.github/workflows/retention.yml`, because the free
+  Koyeb instance sleeps when idle and an in-app scheduler would not run. The workflow stays
+  disabled until it is configured (see Deployment).
 
 ## Conversion event
 
@@ -84,8 +101,12 @@ pushed earlier (for example by a tag manager) are kept. No personal data is push
 
 **Semantics: at most one event per page load.** A request in flight blocks further submits, and a
 confirmed signup replaces the form, so double clicks, repeated Enter presses and retries after a
-failure cannot produce a second event. Validation errors, 4xx/5xx responses, timeouts and network
-failures never push an event.
+failure cannot produce a second event. Validation errors, 4xx/5xx responses, timeouts (15 s) and
+network failures never push an event, and neither does a 2xx response whose body is not exactly the
+`{"status": "received"}` contract.
+
+The event marks an acknowledged submission, not a newly created lead: a repeated email is
+deliberately indistinguishable from a new one.
 
 Limitations, accepted deliberately: a reload or another tab starts a new page lifecycle and can
 send another event for the same person, and the server's response does not say whether the email
@@ -112,7 +133,7 @@ API runtime variables (production image defaults in `backend/Dockerfile`):
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Or `DB_URL`                           |
 | `DB_SSLMODE`                   | `require` for Neon                                                       |
 | `CORS_ALLOWED_ORIGINS`         | Comma-separated, e.g. the Pages URL                                      |
-| `TRUSTED_PROXIES`              | Leave unset unless the app is reachable only through the platform proxy; `*` then trusts the immediate caller only |
+| `TRUSTED_PROXIES`              | Unset by default, so forwarded headers are ignored. Set only after verifying the platform's proxy (see Deployment); accepts `*` (immediate caller only) or comma-separated addresses/CIDR ranges |
 | `SIGNUP_RATE_LIMIT_PER_MINUTE` | Default 5                                                                |
 
 No credentials are committed or baked into images. Local secrets are generated into the ignored
@@ -126,22 +147,44 @@ No credentials are committed or baked into images. Local secrets are generated i
 | API      | Koyeb (free)     | Dockerfile `backend/Dockerfile`, target `production`, port 8080, health check `/up`. Migrations run on start |
 | Database | Neon (free)      | PostgreSQL 17, `DB_SSLMODE=require`                                                           |
 
+Retention job: set the repository secrets `APP_KEY` and `DATABASE_URL` (Neon connection string with
+`sslmode=require`) and the repository variable `RETENTION_ENABLED=true`.
+
+After deploying, before relying on it:
+
+1. `make smoke SITE=https://<site> API=https://<api>` checks HTTPS, canonical and Open Graph URLs,
+   the OG image, `/up`, CORS for the site origin, and a real signup with exactly one lead event.
+2. Client IP handling: with `TRUSTED_PROXIES` unset, every visitor may share the proxy's address and
+   therefore one 5-per-minute limit. Send signups from two different networks and compare
+   `x-ratelimit-remaining`. If they share a counter, find the addresses Koyeb connects from and set
+   `TRUSTED_PROXIES` to exactly those ranges, then repeat the check, including that a spoofed
+   `X-Forwarded-For` from a client does not change its counter.
+3. Measure the cold-start latency of the first signup after an hour idle (the smoke signup test
+   allows 20 s; the page itself times out after 15 s).
+4. Run PageSpeed Insights (mobile) against the public URL.
+
 Known constraints of the free tiers: the Koyeb instance scales to zero after an hour without
-traffic (a few seconds of cold start on the first signup afterwards), and Neon suspends compute
-after five idle minutes. Neither affects page delivery. Cold-start latency should be measured
-after deployment before adding any mitigation.
+traffic, and Neon suspends compute after five idle minutes. Neither affects page delivery.
+GitHub disables scheduled workflows in repositories without activity for 60 days.
 
 ## Testing
 
 - **PHPUnit** (`backend/tests`): persistence, normalization, validation of every field rule
   including types and boundaries, duplicates and retries, check and unique constraints, a second
   database session blocking on the unique index during a concurrent insert, rate limiting, forwarded
-  header handling, CORS, and a database failure that returns a generic 500 without leaking data.
-- **Playwright, mocked API** (`frontend/tests/mocked`): required content, metadata and OG image,
-  field errors and focus, success without navigation, the exact event and its count, existing
-  `dataLayer` entries, repeated submits, slow, failing and rate-limited responses with retry,
-  keyboard use, CSP violations, and horizontal overflow at 320, 390, 768, 1280 and 1680 px.
+  header handling (unset, `*` and CIDR), CORS, a database failure that returns a generic 500 without
+  leaking data, the 24-hour retention and cache cleanup, and the test-database guard itself.
+- **Playwright, mocked API** (`frontend/tests/mocked`): required content and demo disclosure,
+  metadata and OG image, field errors and focus, success without navigation, the exact event and its
+  count, existing `dataLayer` entries, repeated submits, slow, timed-out, failing, rate-limited,
+  oversized and malformed-2xx responses, the exact keyboard tab order with visible focus, CSP
+  violations, real Arabic and Japanese fonts in the test browser, and horizontal overflow at 320,
+  390, 768, 1280 and 1680 px in every demo language.
 - **Playwright, integration** (`frontend/tests/integration`): real signups through the production
-  API image, CORS and PostgreSQL, including concurrent identical submissions.
-- **Lighthouse CI** asserts mobile performance ≥ 0.95, accessibility, SEO = 1, best practices ≥ 0.95
-  and CLS ≤ 0.05 locally. External PageSpeed Insights must be checked against the deployed URL.
+  API image and CORS, with stored rows checked in PostgreSQL, including concurrent identical
+  submissions, the no-JavaScript form post, and the 16 KB body limit.
+- **Lighthouse CI** asserts mobile performance ≥ 0.90, accessibility and SEO = 1, best practices
+  ≥ 0.95 and CLS ≤ 0.05 locally. External PageSpeed Insights must be checked against the deployed URL.
+
+The browser image installs Noto Sans Arabic and Noto Sans CJK JP and prefers them through
+`frontend/fontconfig.conf`; without that, Chromium on Linux falls back to FreeMono for Arabic.
