@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.7
+ARG PHP_IMAGE=serversideup/php:8.5-fpm-nginx-alpine
+
+FROM ${PHP_IMAGE} AS base
+# The API accepts two short strings; reject anything larger at the edge.
+ENV NGINX_CLIENT_MAX_BODY_SIZE=16k \
+    PHP_POST_MAX_SIZE=16K \
+    PHP_FILE_UPLOADS=Off \
+    HEALTHCHECK_PATH=/up
+
+# Development: source is bind-mounted and dependencies are installed by `make setup`.
+# On Linux, bind mounts keep host ownership, so www-data takes the host user's IDs.
+FROM base AS dev
+ARG USER_ID=82
+ARG GROUP_ID=82
+USER root
+RUN docker-php-serversideup-set-id www-data "${USER_ID}:${GROUP_ID}" \
+    && docker-php-serversideup-set-file-permissions --owner "${USER_ID}:${GROUP_ID}" --service nginx
+USER www-data
+
+FROM base AS vendor
+COPY --chown=www-data:www-data composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --no-scripts --no-autoloader
+COPY --chown=www-data:www-data . .
+RUN composer dump-autoload --no-dev --optimize --classmap-authoritative \
+    && php artisan package:discover --ansi
+
+FROM base AS production
+# No credentials are baked in: APP_KEY, DB_* and CORS_ALLOWED_ORIGINS come from the platform at runtime.
+# This API has no Blade views, so `optimize` runs with --except=views.
+ENV APP_ENV=production \
+    APP_DEBUG=false \
+    LOG_CHANNEL=stderr \
+    LOG_LEVEL=warning \
+    CACHE_STORE=database \
+    DB_CONNECTION=pgsql \
+    PHP_OPCACHE_ENABLE=1 \
+    AUTORUN_ENABLED=true \
+    AUTORUN_LARAVEL_MIGRATION=true \
+    AUTORUN_LARAVEL_STORAGE_LINK=false \
+    AUTORUN_LARAVEL_VIEW_CACHE=false \
+    SHOW_WELCOME_MESSAGE=false
+COPY --from=vendor --chown=www-data:www-data /var/www/html /var/www/html
